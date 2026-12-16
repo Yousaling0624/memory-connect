@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Memory Connect</string>
+    <string name="consent_activity_title">Memory Connect 授权</string>
+</resources>
