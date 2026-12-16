@@ -89,6 +89,14 @@ $env:MEMORY_RELEASE_KEY_PASSWORD = "..."
 
 `keystore.properties` 可使用 `storeFile`、`storePassword`、`keyAlias`、`keyPassword` 四个字段。该文件与所有 `*.jks` 已被 `.gitignore` 排除，请勿提交到版本库。
 
+主应用会把 release APK 拆分为 `arm64-v8a`、`armeabi-v7a` 和 `x86_64` 三个独立架构包，不再生成包含全部架构的 universal APK。示例 App 与 SDK 不包含原生库，仍各生成一个通用产物。
+
+### GitHub Actions
+
+推送到 `main`、提交 Pull Request 或推送 `v*` 标签时，[Android CI](.github/workflows/android.yml) 会运行 JVM 测试并构建三个 ABI 的主应用 APK、示例 APK、SDK AAR 与 SHA-256 清单；三个 ABI 分别作为独立的 Actions artifact 上传。
+
+如需让 CI 生成已签名 APK，请配置 `MEMORY_RELEASE_STORE_BASE64`（JKS 文件的 Base64）、`MEMORY_RELEASE_STORE_PASSWORD`、`MEMORY_RELEASE_KEY_ALIAS` 和 `MEMORY_RELEASE_KEY_PASSWORD` 四个仓库 Secrets。未配置时 CI 仍会成功构建，但产物文件名带 `-unsigned`。
+
 ## 仓库结构
 
 | 路径 | 说明 |
