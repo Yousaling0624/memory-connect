@@ -76,6 +76,9 @@ import com.memory.connect.ui.components.LabelValue
 import com.memory.connect.ui.components.NoteCard
 import com.memory.connect.ui.components.SectionHeader
 import com.memory.connect.ui.components.prettyJson
+import com.memory.connect.ui.DatasetUiState
+import com.memory.connect.ui.records.RecordDataset
+import com.memory.connect.ui.records.recordsSection
 import com.memory.connect.util.formatTimestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -92,16 +95,31 @@ fun MemoriesScreen(
     total: Int,
     loading: Boolean,
     collections: List<CollectionDto>,
+    selectedDataset: String?,
+    datasetState: DatasetUiState,
+    datasetCounts: Map<String, Int>,
     onSearch: (query: String, collectionId: String?, limit: Int) -> Unit,
+    onSelectDataset: (String?) -> Unit,
+    onLoadDataset: (dataset: String, limit: Int) -> Unit,
     onMemoryClick: (MemoryDto) -> Unit,
+    onOpenMemoryById: (String) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var selectedCollectionId by rememberSaveable { mutableStateOf<String?>(null) }
     var limit by rememberSaveable { mutableIntStateOf(60) }
+    var datasetLimit by rememberSaveable { mutableIntStateOf(200) }
+    val activeDataset = RecordDataset.fromKey(selectedDataset)
 
-    LaunchedEffect(query, selectedCollectionId, limit) {
-        if (query.isNotBlank()) delay(250)
-        onSearch(query, selectedCollectionId, limit)
+    LaunchedEffect(query, selectedCollectionId, limit, selectedDataset) {
+        if (activeDataset == null) {
+            if (query.isNotBlank()) delay(250)
+            onSearch(query, selectedCollectionId, limit)
+        }
+    }
+    LaunchedEffect(selectedDataset, datasetLimit) {
+        if (activeDataset != null) {
+            onLoadDataset(activeDataset.key, datasetLimit)
+        }
     }
 
     LazyColumn(
@@ -117,11 +135,46 @@ fun MemoriesScreen(
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "只读浏览从手机系统提取并保存在本机的记忆",
+                    text = "只读浏览从手机系统提取并保存在本机的记忆与结构化记录",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+        item {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                FilterChip(
+                    selected = activeDataset == null,
+                    onClick = {
+                        onSelectDataset(null)
+                        datasetLimit = 200
+                    },
+                    label = { Text("全部记忆") },
+                )
+                RecordDataset.entries.forEach { kind ->
+                    val count = datasetCounts[kind.key] ?: 0
+                    FilterChip(
+                        selected = activeDataset == kind,
+                        onClick = {
+                            onSelectDataset(if (activeDataset == kind) null else kind.key)
+                            datasetLimit = 200
+                        },
+                        label = { Text(if (count > 0) "${kind.label} $count" else kind.label) },
+                    )
+                }
+            }
+        }
+        if (activeDataset != null) {
+            recordsSection(
+                kind = activeDataset,
+                state = datasetState,
+                onLoadMore = { datasetLimit = (datasetLimit + 200).coerceAtMost(500) },
+                onOpenMemory = onOpenMemoryById,
+            )
+            return@LazyColumn
         }
         item {
             OutlinedTextField(
@@ -223,7 +276,7 @@ fun MemoriesScreen(
 private fun EmptyMemories(filtered: Boolean) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -255,7 +308,7 @@ private fun EmptyMemories(filtered: Boolean) {
 private fun MemoryListCard(memory: MemoryDto, onClick: () -> Unit) {
     Card(
         onClick = onClick,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
@@ -273,8 +326,8 @@ private fun MemoryListCard(memory: MemoryDto, onClick: () -> Unit) {
             ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(36.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -302,8 +355,8 @@ private fun MemoryListCard(memory: MemoryDto, onClick: () -> Unit) {
                 if (memory.hasMedia) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ImageIcon,
@@ -317,8 +370,8 @@ private fun MemoryListCard(memory: MemoryDto, onClick: () -> Unit) {
                 if (memory.hasSensitive) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Lock,
@@ -392,10 +445,10 @@ fun MemoryDetailScreen(
         }
         item {
             Card(
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                 ),
             ) {
                 Column(
@@ -408,13 +461,14 @@ fun MemoryDetailScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
                         ) {
                             Text(
                                 text = memory.appName ?: "小布记忆",
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         formatTimestamp(memory.createdTs)?.let {

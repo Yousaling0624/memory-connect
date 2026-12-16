@@ -17,6 +17,8 @@
 - `AccessRepository`：配对 Token、OAuth、App 授权与访问日志
 - `ArchiveManager`：`.memory` 打包、加密、校验与导入
 - `ColorOsExtractor`：root 快照、Keystore/SQLCipher 解密与解析
+- `MemorySyncManager`：串行执行手动提取与增量同步、持久化同步状态
+- `MemorySyncScheduler` / `MemorySyncJobService`：基于 `JobScheduler` 的持久化周期任务与完整同步执行
 - `McpRuntimeController`：MCP 服务生命周期与网络地址
 
 ## 2. 数据流
@@ -51,8 +53,8 @@ MCP 与 ContentProvider 共用 `LibraryRepository` 的查询和 `MemoryDto.filte
 
 ### 3.1 快照
 
-1. 检查 `com.oplus.aimemory` 已安装且应用能执行 `su -c id`。
-2. 通过 root shell 将 `databases/ai_memory` 及存在的 `-wal`、`-shm`、`shared_prefs/oplus_db_key_keystore.xml` 复制到应用 `cacheDir/coloros-snapshot`。
+1. 检查 `com.oplus.aimemory` 已安装且应用能执行 `su -M -c id`。
+2. 通过运行在全局挂载命名空间的 root shell（`su -M`）将 `databases/ai_memory` 及存在的 `-wal`、`-shm`、`shared_prefs/oplus_db_key_keystore.xml` 复制到应用 `cacheDir/coloros-snapshot`。
 3. 可选复制 `files/DataCenter` 与 `files/Attachment`。
 4. 删除快照中的符号链接，并把快照所有者改为 Memory Connect 的 UID。
 5. 数据库在应用自身进程中打开，`PRAGMA quick_check` 必须返回 `ok`，否则提示关闭小布记忆后重试。
@@ -62,7 +64,7 @@ MCP 与 ContentProvider 共用 `LibraryRepository` 的查询和 `MemoryDto.filte
 ### 3.2 数据库分支
 
 - **明文 SQLite**：读取文件头 16 字节与 `SQLite format 3\0` 比较。若是明文，直接复制数据库和 WAL/SHM 并 checkpoint，不做解密。
-- **SQLCipher**：解析 `oplus_db_key_keystore.xml` 中 Base64 的 `dek_iv` 与 `dek_cipher`；通过 root 把 `DecryptDek.dex` 放到 `/data/local/tmp`，`chown` 给小布 UID，使用 `chroot --userspec=<xiaobuUid>` 以 `app_process64` 执行 `DecryptDek`，由 Android Keystore 别名 `oplus_db_kek` 解出 32 字节 DEK。随后用 `net.zetetic:sqlcipher-android` 以 raw key `x'<hex>'` 打开数据库，执行 `sqlcipher_export` 到明文副本，再交给共用解析器。
+- **SQLCipher**：解析 `oplus_db_key_keystore.xml` 中 Base64 的 `dek_iv` 与 `dek_cipher`；通过 root 把 `DecryptDek.dex` 放到 `/data/local/tmp`，`chown` 给小布 UID，再用 KernelSU / Magisk 的 `su -M -c ... <xiaobuUid>` 切到全局挂载命名空间与小布 UID，以 `app_process64`（32 位系统回退 `app_process`）执行 `DecryptDek`，由 Android Keystore 别名 `oplus_db_kek` 解出 32 字节 DEK。随后用 `net.zetetic:sqlcipher-android` 以 raw key `x'<hex>'` 打开数据库，执行 `sqlcipher_export` 到明文副本，再交给共用解析器。
 
 `DecryptDek.dex` 来自仓库保留的原始导出脚本目录，`app/src/main/assets/DecryptDek.dex` 与其 SHA-256 相同。
 
@@ -108,6 +110,16 @@ MCP 与 ContentProvider 共用 `LibraryRepository` 的查询和 `MemoryDto.filte
 
 - `MERGE`：按 UID 合并；若备份不含媒体，保留本机已有媒体。
 - `REPLACE`：在同一事务中清空记忆、合集、媒体关系与数据集后导入，随后清理孤立媒体；若备份不含媒体，同时移除原媒体与原始数据库副本。
+
+### 4.3 小布记忆增量同步
+
+定时同步与「立即同步」采用 `ImportMode.SYNC`。每次任务在私有缓存中生成小布快照并解析当前有效数据，但入库时按 UID 与现有 `payload_json` 比对，只写入新增或发生变化的记忆及对应关系：
+
+- 本机存在、源端不存在的记忆会与 `memory_collections`、`media` 行一起在同一事务中删除，随后清理孤立媒体文件。
+- 合集、结构化数据集和媒体均以本次有效快照为准；`include_media=false` 时保留仍存在记忆的已有媒体，但已删除记忆的媒体仍会删除。
+- 媒体目标文件 SHA-256 未变化时不重复复制，只在内容变化或本地文件缺失时替换。
+- `JobScheduler` 周期任务最短 15 分钟；配置保存在 `AppPreferences`，启用状态在应用启动、系统重启或应用更新后重新调度。最近一次尝试、成功时间、错误与增删改计数同样保存在偏好设置中，供设置页展示。
+- 手动提取仍使用 `MERGE` 保留旧行为；同步任务与手动提取通过 `MemorySyncManager` 的互斥锁串行执行，避免争用提取缓存目录。
 
 ## 5. `.memory` 归档格式
 

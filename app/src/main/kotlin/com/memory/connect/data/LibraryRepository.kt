@@ -15,6 +15,7 @@ import com.memory.connect.sdk.MemoryScope
 import com.memory.connect.sdk.filteredFor
 import com.memory.connect.util.AppJson
 import com.memory.connect.util.deleteRecursivelySafely
+import com.memory.connect.util.sha256File
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import java.io.File
@@ -288,16 +289,19 @@ class LibraryRepository(
             val db = databaseHelper.writableDatabase
             var added = 0
             var updated = 0
-            val existing = if (mode == ImportMode.MERGE) {
-                parsed.memories.mapNotNull { memory ->
-                    memory.uid.takeIf { memoryExists(db, it) }
-                }.toSet()
+            var deleted = 0
+            var unchanged = 0
+            var collectionsUpdated = 0
+            var datasetsUpdated = 0
+            val existingPayloads = if (mode == ImportMode.REPLACE) {
+                emptyMap()
             } else {
-                emptySet()
+                loadExistingMemoryPayloads(db)
             }
-            val preservedMedia = if (preserveMissingMedia && mode == ImportMode.MERGE) {
+            val existingUids = existingPayloads.keys
+            val preservedMedia = if (preserveMissingMedia && mode != ImportMode.REPLACE) {
                 parsed.memories.mapNotNull { memory ->
-                    val previous = getMemoryInternal(memory.uid)
+                    val previous = existingPayloads[memory.uid]?.let(::decodeMemory)
                     if (previous != null && previous.hasMedia && !memory.hasMedia) {
                         memory.uid to previous
                     } else {
@@ -310,6 +314,25 @@ class LibraryRepository(
             val mediaByMemory = parsed.media
                 .filter { it.row.id in stagedMedia }
                 .groupBy { it.row.memoryUid }
+            val sourceMemoryUids = parsed.memories.mapTo(HashSet()) { it.uid }
+            val removedMemoryUids = if (mode == ImportMode.SYNC) {
+                existingUids.filterNot(sourceMemoryUids::contains)
+            } else {
+                emptyList()
+            }
+            val existingMedia = if (mode == ImportMode.SYNC) loadMediaMemoryUids(db) else emptyMap()
+            val sourceMediaIds = parsed.media.mapTo(HashSet()) { it.row.id }
+            val sourceMediaById = parsed.media.associateBy { it.row.id }
+            val mediaRemoved = when {
+                mode != ImportMode.SYNC -> 0
+                preserveMissingMedia -> existingMedia.count { it.value in removedMemoryUids }
+                else -> existingMedia.keys.count { it !in sourceMediaIds }
+            }
+            val mediaAdded = if (mode == ImportMode.SYNC && !preserveMissingMedia) {
+                sourceMediaIds.count { it !in existingMedia }
+            } else {
+                0
+            }
 
             db.beginTransaction()
             try {
@@ -321,8 +344,28 @@ class LibraryRepository(
                     db.delete("datasets", null, null)
                 }
 
+                if (mode == ImportMode.SYNC) {
+                    for (uid in removedMemoryUids) {
+                        db.delete("memory_collections", "memory_uid = ?", arrayOf(uid))
+                        db.delete("media", "memory_uid = ?", arrayOf(uid))
+                        db.delete("memories", "uid = ?", arrayOf(uid))
+                        deleted++
+                    }
+                }
+
+                val sourceCollectionUids = parsed.collections.mapTo(HashSet()) {
+                    "${it.provider}:${it.collectionId}"
+                }
+                if (mode == ImportMode.SYNC) {
+                    val existingCollections = loadCollectionPayloads(db)
+                    for (uid in existingCollections.keys) {
+                        if (uid !in sourceCollectionUids) {
+                            db.delete("collections", "uid = ?", arrayOf(uid))
+                        }
+                    }
+                }
+
                 for (memory in parsed.memories) {
-                    if (memory.uid in existing) updated++ else added++
                     val retained = preservedMedia[memory.uid]
                     val effectiveMemory = if (retained != null) {
                         memory.copy(
@@ -333,24 +376,41 @@ class LibraryRepository(
                     } else {
                         memory
                     }
-                    db.insertWithOnConflict(
-                        "memories",
-                        null,
-                        memoryContentValues(effectiveMemory, now),
-                        SQLiteDatabase.CONFLICT_REPLACE,
-                    )
-                    db.delete("memory_collections", "memory_uid = ?", arrayOf(memory.uid))
-                    for (collectionId in memory.collectionIds.distinct()) {
-                        val relation = ContentValues().apply {
-                            put("memory_uid", memory.uid)
-                            put("collection_id", collectionId)
+                    val values = memoryContentValues(effectiveMemory, now)
+                    val existingPayload = existingPayloads[memory.uid]
+                    val encodedPayload = values.getAsString("payload_json")
+                    val memoryChanged = mode != ImportMode.SYNC || existingPayload != encodedPayload
+                    if (mode == ImportMode.SYNC) {
+                        when {
+                            existingPayload == null -> added++
+                            memoryChanged -> updated++
+                            else -> unchanged++
                         }
+                    } else if (existingPayload == null) {
+                        added++
+                    } else {
+                        updated++
+                    }
+                    if (memoryChanged) {
                         db.insertWithOnConflict(
-                            "memory_collections",
+                            "memories",
                             null,
-                            relation,
-                            SQLiteDatabase.CONFLICT_IGNORE,
+                            values,
+                            SQLiteDatabase.CONFLICT_REPLACE,
                         )
+                        db.delete("memory_collections", "memory_uid = ?", arrayOf(memory.uid))
+                        for (collectionId in memory.collectionIds.distinct()) {
+                            val relation = ContentValues().apply {
+                                put("memory_uid", memory.uid)
+                                put("collection_id", collectionId)
+                            }
+                            db.insertWithOnConflict(
+                                "memory_collections",
+                                null,
+                                relation,
+                                SQLiteDatabase.CONFLICT_IGNORE,
+                            )
+                        }
                     }
                     if (retained == null) {
                         db.delete("media", "memory_uid = ?", arrayOf(memory.uid))
@@ -373,8 +433,11 @@ class LibraryRepository(
                     }
                 }
 
+                val existingCollections = if (mode == ImportMode.SYNC) loadCollectionPayloads(db) else emptyMap()
                 for (collection in parsed.collections) {
                     val uid = "${collection.provider}:${collection.collectionId}"
+                    val payload = AppJson.encodeToString(CollectionDto.serializer(), collection)
+                    if (mode == ImportMode.SYNC && existingCollections[uid] == payload) continue
                     val values = ContentValues().apply {
                         put("uid", uid)
                         put("collection_id", collection.collectionId)
@@ -383,20 +446,32 @@ class LibraryRepository(
                         put("summary", collection.summary)
                         put("memory_count", collection.memoryCount)
                         put("updated_ts", collection.updatedTs)
-                        put("payload_json", AppJson.encodeToString(CollectionDto.serializer(), collection))
+                        put("payload_json", payload)
                         put("updated_at", now)
                     }
                     db.insertWithOnConflict("collections", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                    collectionsUpdated++
                 }
 
+                val existingDatasets = if (mode == ImportMode.SYNC) loadDatasetPayloads(db) else emptyMap()
+                if (mode == ImportMode.SYNC) {
+                    for (name in existingDatasets.keys) {
+                        if (name !in parsed.datasets) {
+                            db.delete("datasets", "name = ?", arrayOf(name))
+                        }
+                    }
+                }
                 for ((name, items) in parsed.datasets) {
+                    val payload = JsonArray(items).toString()
+                    if (mode == ImportMode.SYNC && existingDatasets[name] == payload) continue
                     val values = ContentValues().apply {
                         put("name", name)
-                        put("payload_json", JsonArray(items).toString())
+                        put("payload_json", payload)
                         put("item_count", items.size)
                         put("updated_at", now)
                     }
                     db.insertWithOnConflict("datasets", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                    datasetsUpdated++
                 }
                 db.setTransactionSuccessful()
             } finally {
@@ -405,6 +480,13 @@ class LibraryRepository(
 
             for ((id, staged) in stagedMedia) {
                 val target = File(mediaDir, id)
+                val expectedHash = sourceMediaById[id]?.row?.sha256
+                if (target.isFile && expectedHash != null &&
+                    runCatching { sha256File(target) }.getOrNull() == expectedHash
+                ) {
+                    staged.delete()
+                    continue
+                }
                 if (target.exists()) target.delete()
                 if (!staged.renameTo(target)) {
                     staged.copyTo(target, overwrite = true)
@@ -434,6 +516,12 @@ class LibraryRepository(
                 datasets = parsed.datasets.size,
                 exportedAt = exportedAt,
                 sourceAppVersion = sourceAppVersion,
+                memoriesDeleted = deleted,
+                memoriesUnchanged = unchanged,
+                collectionsUpdated = collectionsUpdated,
+                datasetsUpdated = datasetsUpdated,
+                mediaAdded = mediaAdded,
+                mediaRemoved = mediaRemoved,
             )
         } finally {
             stageDir.deleteRecursivelySafely()
@@ -506,8 +594,37 @@ class LibraryRepository(
         }
     }
 
-    private fun memoryExists(db: SQLiteDatabase, uid: String): Boolean =
-        db.rawQuery("SELECT 1 FROM memories WHERE uid = ? LIMIT 1", arrayOf(uid)).use { it.moveToFirst() }
+    private fun loadExistingMemoryPayloads(db: SQLiteDatabase): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        db.rawQuery("SELECT uid, payload_json FROM memories", null).use { cursor ->
+            while (cursor.moveToNext()) result[cursor.getString(0)] = cursor.getString(1)
+        }
+        return result
+    }
+
+    private fun loadCollectionPayloads(db: SQLiteDatabase): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        db.rawQuery("SELECT uid, payload_json FROM collections", null).use { cursor ->
+            while (cursor.moveToNext()) result[cursor.getString(0)] = cursor.getString(1)
+        }
+        return result
+    }
+
+    private fun loadDatasetPayloads(db: SQLiteDatabase): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        db.rawQuery("SELECT name, payload_json FROM datasets", null).use { cursor ->
+            while (cursor.moveToNext()) result[cursor.getString(0)] = cursor.getString(1)
+        }
+        return result
+    }
+
+    private fun loadMediaMemoryUids(db: SQLiteDatabase): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        db.rawQuery("SELECT id, memory_uid FROM media", null).use { cursor ->
+            while (cursor.moveToNext()) result[cursor.getString(0)] = cursor.getString(1)
+        }
+        return result
+    }
 
     private fun loadDataset(db: SQLiteDatabase, dataset: String): JsonArray {
         val payload = db.rawQuery(

@@ -16,6 +16,8 @@ import com.memory.connect.data.LibraryStats
 import com.memory.connect.data.McpConfig
 import com.memory.connect.data.OAuthPendingRecord
 import com.memory.connect.data.PairingTokenConfig
+import com.memory.connect.data.SyncConfig
+import com.memory.connect.data.SyncStatus
 import com.memory.connect.extract.ExtractProgress
 import com.memory.connect.mcp.McpForegroundService
 import com.memory.connect.mcp.McpServerState
@@ -23,6 +25,9 @@ import com.memory.connect.mcp.NetworkConfigResolver
 import com.memory.connect.sdk.CollectionDto
 import com.memory.connect.sdk.MemoryDto
 import com.memory.connect.sdk.MemoryScope
+import com.memory.connect.sync.MemorySyncScheduler
+import com.memory.connect.sync.SyncRuntimeState
+import com.memory.connect.sync.SyncTrigger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -34,6 +39,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
 
 sealed interface ExtractionUiState {
     data object Idle : ExtractionUiState
@@ -54,6 +60,15 @@ sealed interface ArchiveUiState {
 data class SettingsUiState(
     val dynamicColor: Boolean,
     val mcpConfig: McpConfig,
+    val syncConfig: SyncConfig,
+    val syncStatus: SyncStatus?,
+)
+
+data class DatasetUiState(
+    val dataset: String? = null,
+    val items: List<JsonElement> = emptyList(),
+    val total: Int = 0,
+    val loading: Boolean = false,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -89,13 +104,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _logs = MutableStateFlow<List<AccessLogEntry>>(emptyList())
     val logs: StateFlow<List<AccessLogEntry>> = _logs.asStateFlow()
 
+    private val _datasetState = MutableStateFlow(DatasetUiState())
+    val datasetState: StateFlow<DatasetUiState> = _datasetState.asStateFlow()
+
     private val _settings = MutableStateFlow(
         SettingsUiState(
             dynamicColor = graph.preferences.dynamicColor,
             mcpConfig = graph.preferences.mcpConfig,
+            syncConfig = graph.preferences.syncConfig,
+            syncStatus = graph.preferences.syncStatus,
         ),
     )
     val settings: StateFlow<SettingsUiState> = _settings.asStateFlow()
+
+    private val _syncRuntime = MutableStateFlow(SyncRuntimeState())
+    val syncRuntime: StateFlow<SyncRuntimeState> = _syncRuntime.asStateFlow()
 
     val mcpState: StateFlow<McpServerState> = graph.mcp.state
 
@@ -103,6 +126,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private var searchJob: Job? = null
+    private var datasetJob: Job? = null
     private var searchedLimit = 60
 
     init {
@@ -113,6 +137,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val persisted = graph.preferences.mcpConfig
                     _settings.value = _settings.value.copy(mcpConfig = persisted)
                 }
+            }
+        }
+        viewModelScope.launch {
+            graph.sync.runtime.collect { runtime ->
+                _syncRuntime.value = runtime
+            }
+        }
+        viewModelScope.launch {
+            graph.sync.updates.collect {
+                _settings.value = _settings.value.copy(
+                    syncConfig = graph.preferences.syncConfig,
+                    syncStatus = graph.preferences.syncStatus,
+                )
+                refreshData()
             }
         }
     }
@@ -177,6 +215,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         graph.library.getMemory(uid, MemoryScope.entries.toSet())
     }
 
+    fun loadDataset(dataset: String, limit: Int = 200) {
+        val safeLimit = limit.coerceIn(20, 500)
+        datasetJob?.cancel()
+        val current = _datasetState.value
+        _datasetState.value = if (current.dataset == dataset) {
+            current.copy(loading = true)
+        } else {
+            DatasetUiState(dataset = dataset, loading = true)
+        }
+        datasetJob = viewModelScope.launch {
+            try {
+                val page = withContext(Dispatchers.IO) {
+                    graph.library.listDataset(dataset, safeLimit, 0)
+                }
+                _datasetState.value = DatasetUiState(
+                    dataset = dataset,
+                    items = page.items,
+                    total = page.total,
+                    loading = false,
+                )
+            } catch (error: Exception) {
+                _datasetState.value = DatasetUiState(dataset = dataset, loading = false)
+                _messages.tryEmit(error.message ?: "读取记录失败")
+            }
+        }
+    }
+
     fun extractFromDevice(includeMedia: Boolean) {
         if (_extractionState.value is ExtractionUiState.Running) return
         viewModelScope.launch {
@@ -187,24 +252,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ),
             )
             try {
-                val (extracted, meta) = graph.extractor.extract(includeMedia) { progress ->
+                val result = graph.sync.extractManually(includeMedia) { progress ->
                     _extractionState.value = ExtractionUiState.Running(progress)
                 }
-                withContext(Dispatchers.IO) {
-                    graph.library.ingest(
-                        parsed = extracted.parsed,
-                        rawDatabase = extracted.rawDatabaseFile,
-                        mode = ImportMode.MERGE,
-                        preserveMissingMedia = !includeMedia,
-                    )
-                    graph.preferences.extractionMeta = meta
-                    graph.extractor.cleanup()
+                if (result == null) {
+                    _extractionState.value = ExtractionUiState.Failed("已有提取或同步任务正在运行")
+                    return@launch
                 }
+                val meta = result.meta
                 _extractionState.value = ExtractionUiState.Completed(meta)
                 refreshData()
                 _messages.tryEmit("已提取 ${meta.memoryCount} 条记忆")
             } catch (error: Throwable) {
-                withContext(Dispatchers.IO) { graph.extractor.cleanup() }
                 _extractionState.value = ExtractionUiState.Failed(
                     error.message ?: "提取失败，请检查 root 授权与小布记忆版本",
                 )
@@ -327,6 +386,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setDynamicColor(enabled: Boolean) {
         graph.preferences.dynamicColor = enabled
         _settings.value = _settings.value.copy(dynamicColor = enabled)
+    }
+
+    fun setSyncEnabled(enabled: Boolean) {
+        updateSyncConfig { it.copy(enabled = enabled) }
+    }
+
+    fun setSyncInterval(minutes: Int) {
+        updateSyncConfig { it.copy(intervalMinutes = minutes) }
+    }
+
+    fun setSyncIncludeMedia(includeMedia: Boolean) {
+        updateSyncConfig { it.copy(includeMedia = includeMedia) }
+    }
+
+    private fun updateSyncConfig(transform: (SyncConfig) -> SyncConfig) {
+        val updated = transform(graph.preferences.syncConfig).normalized()
+        graph.preferences.syncConfig = updated
+        val scheduled = MemorySyncScheduler.apply(getApplication(), updated)
+        _settings.value = _settings.value.copy(syncConfig = updated)
+        if (!scheduled) {
+            _messages.tryEmit("系统未能安排定时同步，请稍后重试")
+        }
+    }
+
+    fun syncNow() {
+        if (_syncRuntime.value.running) {
+            _messages.tryEmit("已有提取或同步任务正在运行")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val result = graph.sync.sync(SyncTrigger.MANUAL)
+                if (result == null) {
+                    _messages.tryEmit("已有提取或同步任务正在运行")
+                } else {
+                    val summary = result.summary
+                    _messages.tryEmit(
+                        "同步完成：新增 ${summary.memoriesAdded}，更新 ${summary.memoriesUpdated}，" +
+                            "删除 ${summary.memoriesDeleted}",
+                    )
+                }
+            } catch (error: Throwable) {
+                _messages.tryEmit(error.message ?: "同步失败，请检查 root 授权与小布记忆版本")
+            }
+        }
     }
 
     fun saveMcpConfig(config: McpConfig) {

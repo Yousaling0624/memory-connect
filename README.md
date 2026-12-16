@@ -13,6 +13,8 @@ Memory Connect 是一个本地优先、只读优先的个人记忆迁移与共�
 - **ColorOS 小布记忆提取**：通过 root 只读快照 `com.oplus.aimemory` 的 `ai_memory` 数据库与媒体目录。
 - **按版本处理数据库**：ColorOS 16 明文 SQLite 直接解析；SQLCipher 数据库走 Keystore DEK + SQLCipher 解密兼容路径。
 - **记忆浏览**：查看记忆摘要、原文、合集、标签、账单、待办、取件码、地址、实体、洞察与图片。
+- **结构化记录速览**：在首页快捷入口和「记忆」页直接查看账单、待办与取件码，支持复制取件码、查看完整字段与关联记忆。
+- **定时增量同步**：可在设置中按 15 分钟到 24 小时启用周期同步；按 UID 只写入新增或变化的记忆，并同步删除小布端已经删除的记忆、合集、结构化记录与媒体。
 - **端到端密码备份**：导出 `.memory` 加密文件，可在另一台安装 Memory Connect 的手机上合并或替换导入；错误密码、截断或篡改文件会被拒绝。
 - **只读 MCP 服务**：Streamable HTTP `POST /mcp`，支持 OAuth 2.1 + PKCE 动态客户端注册，也支持适合静态请求头客户端的配对 Token。
 - **第三方 App 只读接入**：提供独立 Android SDK AAR、公开 ContentProvider API、运行时授权页与按包名 + APK 签名绑定的权限控制。
@@ -24,7 +26,7 @@ Memory Connect 是一个本地优先、只读优先的个人记忆迁移与共�
 
 | 系统 / 能力 | 状态 |
 |---|---|
-| ColorOS 16 明文 `ai_memory` 数据库（root） | 已实现；解析器与归档流程有自动化测试 |
+| ColorOS 16 明文 `ai_memory` 数据库（root） | 已实现；已修复应用隔离挂载命名空间导致的目录不可见问题（`su -M`），真机快照与真实数据库解析回归通过 |
 | ColorOS 17 SQLCipher + Android Keystore（root） | 已实现兼容路径；**缺少 ColorOS 17 真机，发布前尚未真机验证** |
 | 免 root 提取 | 不提供 |
 | `.memory` 加密导出 / 导入 | 已实现并测试 |
@@ -42,9 +44,10 @@ Memory Connect 是一个本地优先、只读优先的个人记忆迁移与共�
 
 1. 安装发布页中的 `memory-connect-0.1.0-release.apk`。
 2. 打开首页的「提取 ColorOS 小布记忆」，在 KernelSU / Magisk 弹窗中授予 root；保持手机解锁。
-3. 提取后可在「记忆」中搜索、筛选合集和查看详情。
-4. 在「迁移」设置密码并导出 `.memory`；在另一台手机的「迁移」中选择该文件导入。
-5. 在「共享」启动 MCP 服务，按 [MCP 接入指南](docs/MCP.md) 连接 AI 助手；第三方 Android App 按 [SDK 接入指南](docs/SDK.md) 集成。
+3. 提取后可在「记忆」中搜索、筛选合集和查看详情；也可在首页「快捷查看」或「记忆」页顶部筛选直接查看账单、待办与取件码。
+4. 如需持续保持最新，在「设置」开启「定时增量同步」，选择同步间隔以及是否同步截图与附件；也可以随时点击「立即同步」。
+5. 在「迁移」设置密码并导出 `.memory`；在另一台手机的「迁移」中选择该文件导入。
+6. 在「共享」启动 MCP 服务，按 [MCP 接入指南](docs/MCP.md) 连接 AI 助手；第三方 Android App 按 [SDK 接入指南](docs/SDK.md) 集成。
 
 ## 构建
 
@@ -68,6 +71,31 @@ $env:ANDROID_HOME = "C:\path\to\android-sdk"
 .\gradlew.bat :sdk:testDebugUnitTest :app:testDebugUnitTest `
   :app:assembleDebug :sample:assembleDebug :sdk:assembleRelease --console=plain
 ```
+
+### 真机调试（debug 包）
+
+调试用 debug 包在 root 真机上**通过 `su` 安装**，不走普通 `adb install`：
+
+1. 构建 debug 包：
+
+   ```powershell
+   .\gradlew.bat :app:assembleDebug --console=plain
+   ```
+
+2. 推送到手机临时目录，并通过 `su` 静默安装覆盖（debug 包同样按 ABI 拆分，这里以 `arm64-v8a` 为例）：
+
+   ```powershell
+   adb push app\build\outputs\apk\debug\app-arm64-v8a-debug.apk /data/local/tmp/memory-connect-debug.apk
+   adb shell "su -c 'pm install -r /data/local/tmp/memory-connect-debug.apk'"
+   ```
+
+   也可以直接在手机上的 root 终端（KernelSU / Magisk）执行：
+
+   ```sh
+   su -c 'pm install -r /data/local/tmp/memory-connect-debug.apk'
+   ```
+
+安装后可用 `adb shell am start -n com.memory.connect/.MainActivity` 启动应用。
 
 有真机时运行 instrumentation 测试：
 
@@ -117,7 +145,8 @@ $env:MEMORY_RELEASE_KEY_PASSWORD = "..."
 ## 已知限制
 
 - 当前只适配 ColorOS / 小布记忆；其他厂商适配器尚不在当前版本范围内。
-- 必须由用户主动授予 root；不提供免 root 路径。
+- 必须由用户主动授予 root；不提供免 root 路径。root 只在手动提取、立即同步或用户开启的定时同步执行时使用。
+- 定时同步由 Android `JobScheduler` 调度，实际执行时间可能受省电策略、锁屏状态及 root 授权影响而延迟；同步为只读访问小布数据，并会把本机资料库中小布已不存在的记忆镜像删除。
 - ColorOS 17 路径基于 SQLCipher + Keystore 机制实现，仍需要真机数据库样本做最终验证。
 - MCP 使用 HTTP JSON 响应；`GET /mcp` 的独立 SSE 流返回 `405`。依赖该传输方式的客户端需要选择支持 Streamable HTTP `POST` 的接入方式。
 - ChatGPT / Claude 是否可直接添加远程 MCP 连接器取决于其当前套餐、地区和客户端版本；局域网地址不可达时需自行配置 HTTPS 隧道。

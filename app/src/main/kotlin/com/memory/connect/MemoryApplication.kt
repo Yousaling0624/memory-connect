@@ -10,6 +10,7 @@ import com.memory.connect.data.MemoDatabase
 import com.memory.connect.data.SecretVault
 import com.memory.connect.extract.ColorOsExtractor
 import com.memory.connect.mcp.McpRuntimeController
+import com.memory.connect.sync.MemorySyncManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +29,7 @@ class AppGraph(context: Context) {
     val access = AccessRepository(database, vault)
     val archive = ArchiveManager(appContext, library, preferences)
     val extractor = ColorOsExtractor(appContext)
+    val sync = MemorySyncManager(extractor, library, preferences)
     val mcp = McpRuntimeController(appContext, library, access, preferences)
 
     companion object {

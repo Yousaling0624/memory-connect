@@ -113,7 +113,41 @@ data class PairingTokenConfig(
 enum class ImportMode {
     MERGE,
     REPLACE,
+    SYNC,
 }
+
+@Serializable
+data class SyncConfig(
+    val enabled: Boolean = false,
+    val intervalMinutes: Int = DEFAULT_INTERVAL_MINUTES,
+    val includeMedia: Boolean = true,
+) {
+    fun normalized(): SyncConfig = copy(
+        intervalMinutes = intervalMinutes.coerceIn(MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES),
+    )
+
+    companion object {
+        const val MIN_INTERVAL_MINUTES = 15
+        const val DEFAULT_INTERVAL_MINUTES = 60
+        const val MAX_INTERVAL_MINUTES = 24 * 60
+    }
+}
+
+@Serializable
+data class SyncStatus(
+    val lastAttemptAt: Long? = null,
+    val lastSuccessAt: Long? = null,
+    val lastError: String? = null,
+    val lastTrigger: String? = null,
+    val memoriesAdded: Int = 0,
+    val memoriesUpdated: Int = 0,
+    val memoriesDeleted: Int = 0,
+    val memoriesUnchanged: Int = 0,
+    val collectionsUpdated: Int = 0,
+    val datasetsUpdated: Int = 0,
+    val mediaAdded: Int = 0,
+    val mediaRemoved: Int = 0,
+)
 
 data class ImportSummary(
     val memoriesAdded: Int,
@@ -123,5 +157,11 @@ data class ImportSummary(
     val datasets: Int,
     val exportedAt: Long?,
     val sourceAppVersion: String?,
+    val memoriesDeleted: Int = 0,
+    val memoriesUnchanged: Int = 0,
+    val collectionsUpdated: Int = 0,
+    val datasetsUpdated: Int = 0,
+    val mediaAdded: Int = 0,
+    val mediaRemoved: Int = 0,
 )
 

@@ -137,6 +137,30 @@ class ColorOsParserTest {
         assertEquals(2, parsed.datasets.getValue("bills").size)
     }
 
+    @Test
+    fun treatsNullDeletedFlagsAsActiveForSchemaCompatibility() {
+        database.execSQL("INSERT INTO collections VALUES ('c-compat','兼容合集','','','',3000,4000,NULL,NULL)")
+        database.execSQL("INSERT INTO labels VALUES ('l-compat','兼容标签')")
+        database.execSQL("INSERT INTO collection_memory_cross_ref VALUES ('m-compat','c-compat',NULL)")
+        database.execSQL("INSERT INTO memory_label_cross_ref VALUES ('m-compat','l-compat',NULL)")
+        database.execSQL(
+            "INSERT INTO memories VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            arrayOf<Any?>(
+                "m-compat", null, 1797200000000L, 1797200000000L, "示例应用", "com.example.app", "文本", "manual",
+                """{"summary":"兼容摘要"}""", "兼容原文", null, null, null, null, null,
+            ),
+        )
+
+        val parsed = ColorOsParser.parse(database, mediaDir, mediaIncluded = false)
+
+        val memory = parsed.memories.single { it.memoryId == "m-compat" }
+        assertEquals("兼容摘要", memory.summary)
+        assertEquals(listOf("兼容合集"), memory.collections)
+        assertEquals(listOf("兼容标签"), memory.labels)
+        val collection = parsed.collections.single { it.collectionId == "c-compat" }
+        assertEquals(listOf("m-compat"), collection.memoryIds)
+    }
+
     private fun createSchema() {
         listOf(
             "CREATE TABLE collections (collection_id TEXT, collection_name TEXT, collection_description TEXT, collection_summary TEXT, collection_ai_summary TEXT, created_time INTEGER, update_time INTEGER, deleted INTEGER, a2_labels TEXT)",

@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -25,11 +27,14 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +60,7 @@ import com.memory.connect.ui.SettingsUiState
 import com.memory.connect.ui.components.NoteCard
 import com.memory.connect.ui.components.SectionHeader
 import com.memory.connect.ui.components.LabelValue
+import com.memory.connect.sync.SyncRuntimeState
 import com.memory.connect.util.formatTimestamp
 import com.memory.connect.util.humanBytes
 
@@ -62,7 +68,12 @@ import com.memory.connect.util.humanBytes
 fun SettingsScreen(
     stats: LibraryStats,
     settings: SettingsUiState,
+    syncRuntime: SyncRuntimeState,
     onDynamicColorChange: (Boolean) -> Unit,
+    onSyncEnabledChange: (Boolean) -> Unit,
+    onSyncIntervalChange: (Int) -> Unit,
+    onSyncIncludeMediaChange: (Boolean) -> Unit,
+    onSyncNow: () -> Unit,
     onRefresh: () -> Unit,
     onClearLibrary: () -> Unit,
 ) {
@@ -154,8 +165,8 @@ fun SettingsScreen(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(42.dp),
                     ) {
                         Icon(Icons.Rounded.Palette, null, modifier = Modifier.padding(10.dp))
@@ -181,6 +192,149 @@ fun SettingsScreen(
             }
         }
 
+        item { SectionHeader(title = "小布记忆同步") }
+        item {
+            val syncConfig = settings.syncConfig
+            val syncStatus = settings.syncStatus
+            SettingsCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(42.dp),
+                    ) {
+                        Icon(Icons.Rounded.Sync, null, modifier = Modifier.padding(10.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("定时增量同步", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        Text(
+                            "只写入新增或变化的记忆；小布中已删除的记忆与媒体也会在本机删除",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = syncConfig.enabled,
+                        onCheckedChange = onSyncEnabledChange,
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("同步截图与附件", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        Text(
+                            "关闭后保留已有媒体，只同步文字与结构化记忆",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = syncConfig.includeMedia,
+                        onCheckedChange = onSyncIncludeMediaChange,
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
+                Text(
+                    text = "同步间隔",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.size(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SYNC_INTERVAL_OPTIONS.forEach { minutes ->
+                        FilterChip(
+                            selected = syncConfig.intervalMinutes == minutes,
+                            onClick = { onSyncIntervalChange(minutes) },
+                            label = { Text(syncIntervalLabel(minutes)) },
+                        )
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
+                if (syncRuntime.running && syncRuntime.syncRunning) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = syncRuntime.progress?.message ?: "正在同步小布记忆",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.size(10.dp))
+                }
+                if (syncStatus?.lastError != null) {
+                    Text(
+                        text = "上次同步失败：${syncStatus.lastError}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Spacer(Modifier.size(6.dp))
+                }
+                val lastSuccess = syncStatus?.lastSuccessAt
+                Text(
+                    text = if (lastSuccess != null) {
+                        "上次成功：${formatTimestamp(lastSuccess) ?: "-"}"
+                    } else {
+                        "尚未完成过同步"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                if (syncStatus != null && lastSuccess != null) {
+                    Spacer(Modifier.size(4.dp))
+                    Text(
+                        text = "新增 ${syncStatus.memoriesAdded} · 更新 ${syncStatus.memoriesUpdated} · " +
+                            "删除 ${syncStatus.memoriesDeleted} · 未变化 ${syncStatus.memoriesUnchanged}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (syncConfig.includeMedia) {
+                        Text(
+                            text = "媒体新增 ${syncStatus.mediaAdded} · 删除 ${syncStatus.mediaRemoved}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Spacer(Modifier.size(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    OutlinedButton(
+                        onClick = onSyncNow,
+                        enabled = !syncRuntime.running,
+                    ) {
+                        Icon(Icons.Rounded.Sync, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("立即同步")
+                    }
+                }
+            }
+        }
+        item {
+            NoteCard(
+                text = "同步只在本机读取小布数据，不会上传云端。周期任务由 Android 调度，实际执行时间可能因省电策略、锁屏和 root 授权状态而延后；建议保持小布记忆已解锁启动过。",
+                icon = Icons.Rounded.Info,
+            )
+        }
+
         item { SectionHeader(title = "隐私与安全") }
         item {
             SettingsCard {
@@ -190,12 +344,12 @@ fun SettingsScreen(
                 PrivacyDivider()
                 PrivacyRow(Icons.Rounded.CheckCircle, "只读接口", "MCP 工具与 ContentProvider 均无写入、修改或删除记忆的接口。")
                 PrivacyDivider()
-                PrivacyRow(Icons.Rounded.Android, "root 仅用于提取", "只有在你点击“开始提取”时才调用 su；不会后台运行 root 命令。")
+                PrivacyRow(Icons.Rounded.Android, "root 仅用于读取", "只有在你手动提取、立即同步或开启定时同步时才会调用 su 读取小布数据。")
             }
         }
         item {
             NoteCard(
-                text = "不要把包含 Token 的二维码、未加密的原始数据库或密码发给不可信的人。Memory Connect 不会替你上传或同步任何记忆。",
+                text = "不要把包含 Token 的二维码、未加密的原始数据库或密码发给不可信的人。Memory Connect 不会把任何记忆上传到云端。",
                 icon = Icons.Rounded.Info,
             )
         }
@@ -230,7 +384,7 @@ fun SettingsScreen(
         item { SectionHeader(title = "危险操作") }
         item {
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
                 ),
@@ -275,15 +429,15 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(52.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Text(
                             text = "M",
-                            modifier = Modifier.padding(top = 13.dp),
-                            style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier.padding(top = 11.dp),
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
@@ -350,10 +504,18 @@ fun SettingsScreen(
     }
 }
 
+private val SYNC_INTERVAL_OPTIONS = listOf(15, 30, 60, 180, 360, 720, 1440)
+
+private fun syncIntervalLabel(minutes: Int): String = when {
+    minutes < 60 -> "$minutes 分钟"
+    minutes % 60 == 0 -> "${minutes / 60} 小时"
+    else -> "$minutes 分钟"
+}
+
 @Composable
 private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
     Card(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
@@ -376,8 +538,8 @@ private fun SettingIconRow(icon: ImageVector, title: String, description: String
     ) {
         Surface(
             shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(42.dp),
         ) {
             Icon(icon, null, modifier = Modifier.padding(10.dp))

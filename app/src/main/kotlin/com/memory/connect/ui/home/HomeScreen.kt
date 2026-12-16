@@ -1,6 +1,6 @@
 package com.memory.connect.ui.home
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,28 +9,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -46,9 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,7 +48,8 @@ import com.memory.connect.mcp.McpServerState
 import com.memory.connect.sdk.MemoryDto
 import com.memory.connect.ui.ExtractionUiState
 import com.memory.connect.ui.components.SectionHeader
-import com.memory.connect.ui.components.StatTile
+import com.memory.connect.ui.records.RecordDataset
+import com.memory.connect.ui.records.recordDatasetIcon
 import com.memory.connect.util.formatTimestamp
 import com.memory.connect.util.humanBytes
 
@@ -73,89 +65,52 @@ fun HomeScreen(
     onOpenMemory: (MemoryDto) -> Unit,
     onOpenShare: () -> Unit,
     onOpenTransfer: () -> Unit,
+    onOpenRecords: (String) -> Unit,
 ) {
     var includeMedia by rememberSaveable { mutableStateOf(true) }
-    val extracting = extractionState is ExtractionUiState.Running
+    val hasData = stats.memoryCount > 0
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            HeroCard(
-                hasData = stats.memoryCount > 0,
-                memoryCount = stats.memoryCount,
-                onOpenMemories = onOpenMemories,
-                onOpenTransfer = onOpenTransfer,
-            )
-        }
-
-        item {
-            ExtractionCard(
-                state = extractionState,
-                includeMedia = includeMedia,
-                onIncludeMediaChange = { includeMedia = it },
-                onExtract = { onExtract(includeMedia) },
-                onDismiss = onDismissExtraction,
-            )
-        }
-
-        if (stats.memoryCount > 0) {
-            item {
-                SectionHeader(
-                    title = "资料库概览",
-                    subtitle = "所有数据只保存在这台设备上",
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "首页",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
                 )
+                Text(
+                    text = "本地优先的个人记忆与连接",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (hasData) {
+            item {
+                StatsSummaryCard(stats = stats)
+            }
+            item {
+                SectionHeader(title = "快捷查看", subtitle = "账单、待办与取件码")
             }
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    StatTile(
-                        icon = Icons.Rounded.Storage,
-                        label = "有效记忆",
-                        value = stats.memoryCount.toString(),
-                        supporting = "其中 ${stats.sensitiveMemoryCount} 条含敏感记录",
-                        modifier = Modifier.weight(1f),
-                    )
-                    StatTile(
-                        icon = Icons.Rounded.Hub,
-                        label = "记忆合集",
-                        value = stats.collectionCount.toString(),
-                        supporting = "按主题自动聚合",
-                        modifier = Modifier.weight(1f),
-                    )
+                    RecordDataset.entries.forEach { kind ->
+                        QuickRecordCard(
+                            icon = recordDatasetIcon(kind),
+                            label = kind.label,
+                            count = stats.datasetCounts[kind.key] ?: 0,
+                            onClick = { onOpenRecords(kind.key) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
-            }
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    StatTile(
-                        icon = Icons.Rounded.Image,
-                        label = "截图与附件",
-                        value = stats.mediaCount.toString(),
-                        supporting = humanBytes(stats.mediaBytes),
-                        modifier = Modifier.weight(1f),
-                    )
-                    val structured = stats.datasetCounts.values.sum()
-                    StatTile(
-                        icon = Icons.Rounded.LockOpen,
-                        label = "结构化记录",
-                        value = structured.toString(),
-                        supporting = "账单、待办、取件码等",
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-            item {
-                QuickShareCard(
-                    mcpState = mcpState,
-                    onOpenShare = onOpenShare,
-                    onOpenTransfer = onOpenTransfer,
-                )
             }
             if (recentMemories.isNotEmpty()) {
                 item {
@@ -173,7 +128,45 @@ fun HomeScreen(
                     RecentMemoryCard(memory = memory, onClick = { onOpenMemory(memory) })
                 }
             }
+            item {
+                SectionHeader(title = "更多")
+            }
+            item {
+                MoreActionsCard(
+                    mcpRunning = mcpState.running,
+                    mcpUrl = mcpState.canonicalBaseUrl,
+                    onOpenShare = onOpenShare,
+                    onOpenTransfer = onOpenTransfer,
+                )
+            }
+            item {
+                SectionHeader(
+                    title = "提取",
+                    subtitle = "重新从 ColorOS 小布记忆同步",
+                )
+            }
+            item {
+                ExtractionCard(
+                    state = extractionState,
+                    includeMedia = includeMedia,
+                    onIncludeMediaChange = { includeMedia = it },
+                    onExtract = { onExtract(includeMedia) },
+                    onDismiss = onDismissExtraction,
+                )
+            }
         } else {
+            item {
+                IntroCard()
+            }
+            item {
+                ExtractionCard(
+                    state = extractionState,
+                    includeMedia = includeMedia,
+                    onIncludeMediaChange = { includeMedia = it },
+                    onExtract = { onExtract(includeMedia) },
+                    onDismiss = onDismissExtraction,
+                )
+            }
             item {
                 SectionHeader(title = "三步开始", subtitle = "第一次使用只需连接手机并提取一次")
             }
@@ -183,110 +176,230 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HeroCard(
-    hasData: Boolean,
-    memoryCount: Int,
-    onOpenMemories: () -> Unit,
-    onOpenTransfer: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
+private fun IntroCard() {
     Card(
-        shape = RoundedCornerShape(30.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(30.dp))
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(colors.primary, colors.tertiary),
-                    ),
-                )
-                .padding(24.dp),
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = colors.onPrimary.copy(alpha = 0.16f),
-                    contentColor = colors.onPrimary,
-                ) {
-                    Text(
-                        text = "MEMORY CONNECT",
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                Text(
-                    text = if (hasData) "你的记忆，\n由你自由连接" else "把记忆带走，\n不再被设备捆绑",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.onPrimary,
+            Text(
+                text = "把记忆带走，不再被设备捆绑",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "从 ColorOS 小布记忆只读提取，用密码加密迁移，再以受控方式开放给 AI 助手与其他应用。数据只保存在这台设备上。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatsSummaryCard(stats: LibraryStats) {
+    val structured = stats.datasetCounts.values.sum()
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+            Text(
+                text = "资料库概览",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "所有数据只保存在这台设备上",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
+            Row(modifier = Modifier.fillMaxWidth()) {
+                SummaryItem(
+                    label = "有效记忆",
+                    value = stats.memoryCount.toString(),
+                    supporting = "其中 ${stats.sensitiveMemoryCount} 条含敏感记录",
+                    modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = if (hasData) {
-                        "已收录 $memoryCount 条记忆。通过端到端权限控制，把选择的内容共享给你信任的 AI 助手。"
-                    } else {
-                        "从 ColorOS 小布记忆只读提取，用密码加密迁移，再以受控方式开放给 AI 助手与其他应用。"
-                    },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = colors.onPrimary.copy(alpha = 0.9f),
+                SummaryItem(
+                    label = "记忆合集",
+                    value = stats.collectionCount.toString(),
+                    supporting = "按主题自动聚合",
+                    modifier = Modifier.weight(1f),
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = colors.onPrimary.copy(alpha = 0.16f),
-                        contentColor = colors.onPrimary,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(Icons.Rounded.Lock, null, modifier = Modifier.size(15.dp))
-                            Text("本地存储", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = colors.onPrimary.copy(alpha = 0.16f),
-                        contentColor = colors.onPrimary,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(Icons.Rounded.CheckCircle, null, modifier = Modifier.size(15.dp))
-                            Text("只读共享", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-                if (hasData) {
-                    Spacer(Modifier.height(2.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = onOpenMemories,
-                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                                containerColor = colors.onPrimary,
-                                contentColor = colors.primary,
-                            ),
-                        ) { Text("浏览记忆") }
-                        FilledTonalButton(
-                            onClick = onOpenTransfer,
-                            colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
-                                containerColor = colors.onPrimary.copy(alpha = 0.16f),
-                                contentColor = colors.onPrimary,
-                            ),
-                        ) { Text("加密迁移") }
-                    }
-                }
+            }
+            HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp))
+            Row(modifier = Modifier.fillMaxWidth()) {
+                SummaryItem(
+                    label = "截图与附件",
+                    value = stats.mediaCount.toString(),
+                    supporting = humanBytes(stats.mediaBytes),
+                    modifier = Modifier.weight(1f),
+                )
+                SummaryItem(
+                    label = "结构化记录",
+                    value = structured.toString(),
+                    supporting = "账单、待办、取件码等",
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun SummaryItem(
+    label: String,
+    value: String,
+    supporting: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = supporting,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun QuickRecordCard(
+    icon: ImageVector,
+    label: String,
+    count: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MoreActionsCard(
+    mcpRunning: Boolean,
+    mcpUrl: String?,
+    onOpenShare: () -> Unit,
+    onOpenTransfer: () -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            ActionRow(
+                icon = Icons.Rounded.Share,
+                title = "共享与 MCP",
+                description = if (mcpRunning) {
+                    mcpUrl?.let { "$it/mcp" } ?: "只读 MCP 服务正在运行"
+                } else {
+                    "通过配对 Token 或 OAuth 2.1 只读访问"
+                },
+                onClick = onOpenShare,
+            )
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            ActionRow(
+                icon = Icons.Rounded.SwapHoriz,
+                title = "加密迁移",
+                description = "导出或导入 .memory 加密备份",
+                onClick = onOpenTransfer,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActionRow(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -300,13 +413,13 @@ private fun ExtractionCard(
 ) {
     val running = state is ExtractionUiState.Running
     Card(
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
@@ -314,15 +427,15 @@ private fun ExtractionCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(40.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.CloudDownload,
                         contentDescription = null,
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(9.dp),
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
@@ -363,9 +476,9 @@ private fun ExtractionCard(
 
                 is ExtractionUiState.Completed -> {
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                     ) {
                         Row(
                             modifier = Modifier
@@ -390,7 +503,7 @@ private fun ExtractionCard(
 
                 is ExtractionUiState.Failed -> {
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.errorContainer,
                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
                     ) {
@@ -457,72 +570,10 @@ private fun ExtractionCard(
 }
 
 @Composable
-private fun QuickShareCard(
-    mcpState: McpServerState,
-    onOpenShare: () -> Unit,
-    onOpenTransfer: () -> Unit,
-) {
-    Card(
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-        ),
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = if (mcpState.running) Icons.Rounded.Share else Icons.Rounded.Lock,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (mcpState.running) "MCP 共享服务正在运行" else "把记忆连接给你的 AI 助手",
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    )
-                    Text(
-                        text = if (mcpState.running) {
-                            mcpState.canonicalBaseUrl?.let { "$it/mcp" } ?: "只读 MCP 服务已启动"
-                        } else {
-                            "通过配对 Token 或 OAuth 2.1 只读访问，随时可撤销"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.82f),
-                    )
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = onOpenShare,
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    ),
-                ) {
-                    Text(if (mcpState.running) "管理共享" else "配置 MCP")
-                }
-                TextButton(onClick = onOpenTransfer) {
-                    Icon(Icons.Rounded.SwapHoriz, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text("加密迁移")
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun RecentMemoryCard(memory: MemoryDto, onClick: () -> Unit) {
     Card(
         onClick = onClick,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
@@ -541,7 +592,7 @@ private fun RecentMemoryCard(memory: MemoryDto, onClick: () -> Unit) {
                 Text(
                     text = memory.appName ?: "小布记忆",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -579,7 +630,7 @@ private fun RecentMemoryCard(memory: MemoryDto, onClick: () -> Unit) {
 @Composable
 private fun StepsCard() {
     Card(
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
@@ -602,12 +653,12 @@ private fun StepRow(number: String, title: String, description: String) {
     ) {
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier.size(32.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(30.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Text(number, fontWeight = FontWeight.Bold)
+                Text(number, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
             }
         }
         Column {

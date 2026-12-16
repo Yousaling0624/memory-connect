@@ -6,7 +6,7 @@ Memory Connect v0.1.0 仅面向 ColorOS / 一加 / realme 上的「小布记忆�
 
 | 版本 | 数据库形态 | 处理方式 | 验证状态 |
 |---|---|---|---|
-| ColorOS 16 | 明文 SQLite | root 快照后直接打开、checkpoint、解析，不做解密 | 代码与解析测试已覆盖；v0.1.0 已验证应用启动与主导航，真实数据提取仍待真机回归 |
+| ColorOS 16 | 明文 SQLite | root 快照（`su -M` 进入全局挂载命名空间）后直接打开、checkpoint、解析，不做解密 | 代码、解析测试及 ColorOS 16 / KernelSU 真机快照与真实数据库解析回归均已通过 |
 | ColorOS 17 | SQLite 文件不是明文头，按 SQLCipher 处理 | root 快照 → 小布 UID 调用 Android Keystore 解出 DEK → SQLCipher 导出明文副本 → 解析 | 兼容实现已完成；**尚无 ColorOS 17 真机，待真机验证** |
 | 免 root | — | 不支持 | 原需求明确不做 |
 
@@ -39,8 +39,8 @@ Memory Connect 只从这些位置复制快照，不会修改或删除小布应�
 
 ## 3. ColorOS 16：明文 SQLite
 
-1. 在用户点击首页「开始提取」后执行一次 `su` 检查。
-2. 使用 root shell 复制 `ai_memory` 及现有 WAL / SHM 到 `cacheDir/coloros-snapshot`；可选复制媒体目录。
+1. 在用户点击首页「开始提取」、设置页「立即同步」，或已开启的周期同步任务运行时执行一次 `su` 检查。
+2. 使用全局挂载命名空间中的 root shell（`su -M`，否则 ColorOS 的隔离命名空间会隐藏小布目录）复制 `ai_memory` 及现有 WAL / SHM 到 `cacheDir/coloros-snapshot`；可选复制媒体目录。
 3. 删除快照中的符号链接，并把快照 `chown` 给 Memory Connect 的 UID。
 4. 读取数据库前 16 字节；若等于 `SQLite format 3\0`，复制数据库与 WAL/SHM 到工作目录。
 5. 用 Android `SQLiteDatabase` 打开工作副本，执行 `PRAGMA wal_checkpoint(TRUNCATE)` 和 `PRAGMA quick_check`。
@@ -57,7 +57,7 @@ Memory Connect 只从这些位置复制快照，不会修改或删除小布应�
 1. 从快照读取 `shared_prefs/oplus_db_key_keystore.xml`，解析 Base64 编码的 `dek_iv` 与 `dek_cipher`。
 2. 通过 root 查询小布应用的数字 UID（失败时仅作为兼容回退使用 `10160`）。
 3. 将应用内置的 `DecryptDek.dex` 复制到 `/data/local/tmp/memory-connect-<随机值>`，并 `chown` 给小布 UID。
-4. root shell 用 `chroot --userspec=<xiaobuUid>:<xiaobuUid> --groups=<xiaobuUid>` 进入真实宿主根目录（容器环境中自动识别 `/proc/1/root`），再以：
+4. root shell 通过 KernelSU / Magisk 的 `su -M -c <命令> <xiaobuUid>` 切到全局挂载命名空间和小布应用 UID（避免继承 Memory Connect 的隔离挂载命名空间，同时不依赖 Android Toybox 不支持的 `chroot --userspec`），再以：
 
    ```text
    CLASSPATH=/system/framework/framework.jar:<tmp>/dec.dex \
@@ -75,7 +75,7 @@ Memory Connect 只从这些位置复制快照，不会修改或删除小布应�
 
 - 小布记忆至少已启动过一次并完成初始化；
 - 手机当前已解锁（Keystore 密钥可能受锁屏状态约束）；
-- root 足以 `chroot` 并以小布 UID 启动 `app_process64`；
+- root 管理器支持 `-M` 与以指定 UID 执行命令（KernelSU / Magisk 的 `su -M -c ... <uid>`），且系统存在 `app_process64` 或 `app_process`；
 - 系统版本仍使用 `oplus_db_kek` 与 `oplus_db_key_keystore.xml` 这一套封装格式。
 
 任何条件不满足都会返回明确错误，不会退回到猜测密钥或修改原数据库。
@@ -120,10 +120,11 @@ Memory Connect 只从这些位置复制快照，不会修改或删除小布应�
 
 1. 手机已安装并打开过小布记忆；
 2. 已通过 KernelSU / Magisk 为 Memory Connect 授予 root；
-3. 提取时保持屏幕解锁；
+3. 手动提取、立即同步及定时同步执行时尽量保持屏幕解锁；
 4. 建议先关闭小布记忆，减少数据库写入导致的快照不一致；
 5. 在「首页」勾选或取消「包含媒体」，然后点击提取；
 6. 如提示 `quick_check` 失败，关闭小布记忆后重试。
+7. 定时同步由 Android `JobScheduler` 调度，可能因省电策略延后；设置页会显示最近一次尝试、错误与增删改结果。
 
 ## 8. 故障排查
 
@@ -133,7 +134,7 @@ Memory Connect 只从这些位置复制快照，不会修改或删除小布应�
 | root 不可用 | KernelSU / Magisk 未授权 | 在 root 管理器允许 Memory Connect，重新打开应用 |
 | 没有找到小布记忆的数据目录 | 尚未启动过小布，或系统隔离目录 | 先打开小布记忆生成数据，确认 `/data/user/0/com.oplus.aimemory/databases/ai_memory` 存在 |
 | 检测到加密数据库但缺少 `oplus_db_key_keystore.xml` | ColorOS 17 改了密钥保存位置或小布未初始化 | 打开小布后重试；若仍缺失，需要更新适配 |
-| Keystore 解密失败 | 手机锁屏、应用 UID 不对、密钥别名/格式变化 | 解锁手机后重试；确认 root 环境支持 `chroot` 与 `app_process64` |
+| Keystore 解密失败 | 手机锁屏、应用 UID 不对、密钥别名/格式变化 | 解锁手机后重试；确认 root 管理器支持 `su -M` 且系统存在 `app_process64` 或 `app_process` |
 | SQLCipher 解密失败 | DEK 不匹配、数据库版本变化、WAL 不一致 | 关闭小布后重试；更新应用适配新版本 |
 | 数据库快照校验失败 | 小布在复制期间写入，快照不一致 | 关闭小布记忆后再次提取 |
 | `NO_XIAOBU_DATA` / 退出码 42 | 数据目录不存在 | 确认小布数据已生成 |

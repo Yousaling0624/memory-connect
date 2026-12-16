@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.collect
 import com.memory.connect.sdk.MemoryDto
+import com.memory.connect.data.AppPreferences
+import com.memory.connect.sync.MemorySyncScheduler
 import com.memory.connect.ui.MainViewModel
 import com.memory.connect.ui.home.HomeScreen
 import com.memory.connect.ui.memory.MemoriesScreen
@@ -69,6 +71,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        MemorySyncScheduler.apply(this, AppPreferences(this).syncConfig)
         enableEdgeToEdge()
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -93,8 +96,11 @@ private fun MemoryApp(viewModel: MainViewModel) {
     val logs by viewModel.logs.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val mcpState by viewModel.mcpState.collectAsStateWithLifecycle()
+    val syncRuntime by viewModel.syncRuntime.collectAsStateWithLifecycle()
+    val datasetState by viewModel.datasetState.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
+    var selectedDataset by rememberSaveable { mutableStateOf<String?>(null) }
     var detailUid by rememberSaveable { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -135,7 +141,12 @@ private fun MemoryApp(viewModel: MainViewModel) {
                         MainTab.entries.forEach { tab ->
                             NavigationBarItem(
                                 selected = selectedTab == tab,
-                                onClick = { selectedTab = tab },
+                                onClick = {
+                                    if (tab == MainTab.MEMORIES && selectedTab != MainTab.MEMORIES) {
+                                        selectedDataset = null
+                                    }
+                                    selectedTab = tab
+                                },
                                 icon = { Icon(tab.icon, contentDescription = null) },
                                 label = { Text(tab.label) },
                                 alwaysShowLabel = true,
@@ -189,6 +200,10 @@ private fun MemoryApp(viewModel: MainViewModel) {
                             },
                             onOpenShare = { selectedTab = MainTab.SHARE },
                             onOpenTransfer = { selectedTab = MainTab.TRANSFER },
+                            onOpenRecords = { dataset ->
+                                selectedDataset = dataset
+                                selectedTab = MainTab.MEMORIES
+                            },
                         )
 
                         MainTab.MEMORIES -> MemoriesScreen(
@@ -196,9 +211,20 @@ private fun MemoryApp(viewModel: MainViewModel) {
                             total = memoryTotal,
                             loading = memoryLoading,
                             collections = collections,
+                            selectedDataset = selectedDataset,
+                            datasetState = datasetState,
+                            datasetCounts = stats.datasetCounts,
                             onSearch = viewModel::loadMemories,
+                            onSelectDataset = { selectedDataset = it },
+                            onLoadDataset = viewModel::loadDataset,
                             onMemoryClick = { memory ->
                                 detailUid = memory.uid.ifBlank { memory.memoryId }
+                            },
+                            onOpenMemoryById = { memoryId ->
+                                detailUid = memories.firstOrNull { it.uid == memoryId || it.memoryId == memoryId }
+                                    ?.uid
+                                    ?.ifBlank { memoryId }
+                                    ?: "coloros:$memoryId"
                             },
                         )
 
@@ -235,7 +261,12 @@ private fun MemoryApp(viewModel: MainViewModel) {
                         MainTab.SETTINGS -> SettingsScreen(
                             stats = stats,
                             settings = settings,
+                            syncRuntime = syncRuntime,
                             onDynamicColorChange = viewModel::setDynamicColor,
+                            onSyncEnabledChange = viewModel::setSyncEnabled,
+                            onSyncIntervalChange = viewModel::setSyncInterval,
+                            onSyncIncludeMediaChange = viewModel::setSyncIncludeMedia,
+                            onSyncNow = viewModel::syncNow,
                             onRefresh = viewModel::refreshAll,
                             onClearLibrary = viewModel::clearLibrary,
                         )

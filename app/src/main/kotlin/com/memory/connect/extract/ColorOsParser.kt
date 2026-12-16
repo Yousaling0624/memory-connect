@@ -31,14 +31,14 @@ object ColorOsParser {
         mediaIncluded: Boolean,
     ): ParsedLibrary {
         val collectionsRows = queryRows(database, "collections")
-        val activeCollections = collectionsRows.filter { it.long("deleted") == 0L }
+        val activeCollections = collectionsRows.filter { it.isActive("deleted") }
             .sortedBy { it.long("created_time") ?: 0L }
         val labelsById = queryRows(database, "labels").associateBy { it.string("label_id") }
         val collectionsById = activeCollections.associateBy { it.string("collection_id") }
 
         val collectionsByMemory = linkedMapOf<String, MutableList<String>>()
         for (row in queryRows(database, "collection_memory_cross_ref")) {
-            if (row.long("deleted") != 0L) continue
+            if (!row.isActive("deleted")) continue
             val memoryId = row.string("memory_id") ?: continue
             val collectionId = row.string("collection_id") ?: continue
             if (collectionId in collectionsById) {
@@ -47,7 +47,7 @@ object ColorOsParser {
         }
         val labelsByMemory = linkedMapOf<String, MutableList<String>>()
         for (row in queryRows(database, "memory_label_cross_ref")) {
-            if (row.long("delete") != 0L) continue
+            if (!row.isActive("delete")) continue
             val memoryId = row.string("memory_id") ?: continue
             val labelId = row.string("label_id") ?: continue
             if (labelId in labelsById) {
@@ -74,7 +74,7 @@ object ColorOsParser {
         val attachmentMediaByMemory = linkedMapOf<String, MutableList<ApiMediaRef>>()
 
         val memories = queryRows(database, "memories", required = true)
-            .filter { it.long("deleted") == 0L }
+            .filter { it.isActive("deleted") }
             .sortedByDescending { it.long("created_time") ?: 0L }
             .mapNotNull { row ->
                 val memoryId = row.string("memory_id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -396,5 +396,8 @@ object ColorOsParser {
         is Number -> value.toLong()
         else -> value.toString().toLongOrNull()
     }
+
+    private fun Map<String, Any?>.isActive(column: String): Boolean =
+        long(column).let { it == null || it == 0L }
 }
 

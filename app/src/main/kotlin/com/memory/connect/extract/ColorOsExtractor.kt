@@ -75,7 +75,7 @@ class ColorOsExtractor(private val context: Context) {
             appendLine("echo 'SNAPSHOT_OK'")
         }
         onProgress(ExtractProgress(ExtractPhase.SNAPSHOTTING, "正在读取小布数据库与媒体文件"))
-        val snapshotResult = RootShell.executeRoot(script, workDir, timeoutSeconds = 180)
+        val snapshotResult = RootShell.executeRoot(script, timeoutSeconds = 180)
         if (snapshotResult.exitCode != 0 || "SNAPSHOT_OK" !in snapshotResult.stdout) {
             cleanup()
             throw ExtractionException(
@@ -260,7 +260,6 @@ class ColorOsExtractor(private val context: Context) {
     private fun detectXiaobuUid(): String {
         val result = RootShell.executeRoot(
             "stat -c '%u' /data/user/0/com.oplus.aimemory 2>/dev/null || stat -c '%u' /data/data/com.oplus.aimemory",
-            workDir,
             timeoutSeconds = 15,
         )
         return result.stdout.trim().takeIf { it.matches(Regex("\\d{1,6}")) } ?: "10160"
@@ -276,26 +275,22 @@ class ColorOsExtractor(private val context: Context) {
         }
         val random = SecureRandom().nextInt(0x7fffffff).toString(16)
         val remote = "/data/local/tmp/memory-connect-$random"
-        val dexPath = bundled.absolutePath.replace("'", "'\\''")
-        val script = buildString {
-            appendLine("set -e")
-            appendLine("TMP='$remote'")
-            appendLine("cleanup() { rm -rf \"\$TMP\"; }")
-            appendLine("trap cleanup EXIT")
-            appendLine("mkdir -p \"\$TMP\"")
-            appendLine("cp '$dexPath' \"\$TMP/dec.dex\"")
-            appendLine("printf '%s %s\\n' '$ivHex' '$cipherHex' > \"\$TMP/keyin.txt\"")
-            appendLine("chown -R $xiaobuUid:$xiaobuUid \"\$TMP\"")
-            appendLine("chmod 0700 \"\$TMP\"")
-            appendLine("chmod 0600 \"\$TMP/dec.dex\" \"\$TMP/keyin.txt\"")
-            appendLine("HOST_ROOT='/'")
-            appendLine("if [ -e /proc/1/root/system/bin/app_process64 ]; then HOST_ROOT='/proc/1/root'; fi")
-            appendLine("chroot --userspec=$xiaobuUid:$xiaobuUid --groups=$xiaobuUid \"\$HOST_ROOT\" /system/bin/sh -c \"export CLASSPATH=/system/framework/framework.jar:\$TMP/dec.dex; /system/bin/app_process64 /system/bin DecryptDek < \$TMP/keyin.txt\"")
-        }
-        val result = RootShell.executeRoot(script, workDir, timeoutSeconds = 60)
+        val script = buildKeystoreDecryptScript(
+            dexPath = bundled.absolutePath,
+            ivHex = ivHex,
+            cipherHex = cipherHex,
+            xiaobuUid = xiaobuUid,
+            remote = remote,
+        )
+        val result = RootShell.executeRoot(script, timeoutSeconds = 60)
         val match = Regex("DEK=([0-9a-fA-F]{64})").find(result.stdout)
         if (result.exitCode != 0 || match == null) {
-            throw ExtractionException("Keystore 解密失败，请确认小布记忆已打开、手机已解锁且系统版本仍兼容")
+            val suffix = when {
+                "NO_APP_PROCESS" in result.stderr -> "（系统缺少 app_process64 / app_process）"
+                result.exitCode != 0 -> "（辅助进程退出码 ${result.exitCode}）"
+                else -> ""
+            }
+            throw ExtractionException("Keystore 解密失败$suffix，请确认小布记忆已打开、手机已解锁且系统版本仍兼容")
         }
         return match.groupValues[1].lowercase()
     }
@@ -338,6 +333,36 @@ class ColorOsExtractor(private val context: Context) {
 
     companion object {
         const val XIAOBU_PACKAGE = "com.oplus.aimemory"
+    }
+}
+
+internal fun buildKeystoreDecryptScript(
+    dexPath: String,
+    ivHex: String,
+    cipherHex: String,
+    xiaobuUid: String,
+    remote: String,
+): String {
+    val quotedDexPath = dexPath.replace("'", "'\\''")
+    return buildString {
+        appendLine("set -e")
+        appendLine("TMP='$remote'")
+        appendLine("cleanup() { rm -rf \"\$TMP\"; }")
+        appendLine("trap cleanup EXIT")
+        appendLine("mkdir -p \"\$TMP\"")
+        appendLine("cp '$quotedDexPath' \"\$TMP/dec.dex\"")
+        appendLine("printf '%s %s\\n' '$ivHex' '$cipherHex' > \"\$TMP/keyin.txt\"")
+        appendLine("chown -R $xiaobuUid:$xiaobuUid \"\$TMP\"")
+        appendLine("chmod 0700 \"\$TMP\"")
+        appendLine("chmod 0600 \"\$TMP/dec.dex\" \"\$TMP/keyin.txt\"")
+        appendLine("SU=/system/bin/su")
+        appendLine("[ -x \"\$SU\" ] || SU=/debug_ramdisk/su")
+        appendLine("[ -x \"\$SU\" ] || SU=/sbin/su")
+        appendLine("[ -x \"\$SU\" ] || SU=su")
+        appendLine("APP_PROCESS=/system/bin/app_process64")
+        appendLine("[ -x \"\$APP_PROCESS\" ] || APP_PROCESS=/system/bin/app_process")
+        appendLine("if [ ! -x \"\$APP_PROCESS\" ]; then echo 'NO_APP_PROCESS' >&2; exit 127; fi")
+        appendLine("\"\$SU\" -M -c \"export CLASSPATH=/system/framework/framework.jar:\$TMP/dec.dex; exec \$APP_PROCESS /system/bin DecryptDek < \$TMP/keyin.txt\" $xiaobuUid")
     }
 }
 
