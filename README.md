@@ -6,7 +6,7 @@ Memory Connect 是一个本地优先、只读优先的个人记忆迁移与共�
 
 目标很直接：**让记忆属于用户，而不是被绑定在某台手机或某个厂商的 AI 助手里。**
 
-[下载 v0.1.0](https://github.com/Yousaling0624/memory-connect/releases/tag/v0.1.0) · [MCP 接入](docs/MCP.md) · [SDK 接入](docs/SDK.md) · [ColorOS 适配](docs/COLOROS.md) · [架构说明](docs/ARCHITECTURE.md)
+[下载 v0.1.1](https://github.com/Yousaling0624/memory-connect/releases/tag/v0.1.1) · [MCP 接入](docs/MCP.md) · [SDK 接入](docs/SDK.md) · [ColorOS 适配](docs/COLOROS.md) · [架构说明](docs/ARCHITECTURE.md)
 
 ## 功能
 
@@ -42,7 +42,7 @@ Memory Connect 是一个本地优先、只读优先的个人记忆迁移与共�
 
 ## 使用流程
 
-1. 安装发布页中的 `memory-connect-0.1.0-release.apk`。
+1. 安装发布页中的 `memory-connect-0.1.1-arm64-v8a.apk`。
 2. 打开首页的「提取 ColorOS 小布记忆」，在 KernelSU / Magisk 弹窗中授予 root；保持手机解锁。
 3. 提取后可在「记忆」中搜索、筛选合集和查看详情；也可在首页「快捷查看」或「记忆」页顶部筛选直接查看账单、待办与取件码。
 4. 如需持续保持最新，在「设置」开启「定时增量同步」，选择同步间隔以及是否同步截图与附件；也可以随时点击「立即同步」。
@@ -122,6 +122,8 @@ $env:MEMORY_RELEASE_KEY_PASSWORD = "..."
 ### GitHub Actions
 
 推送到 `main`、提交 Pull Request 或推送 `v*` 标签时，[Android CI](.github/workflows/android.yml) 会运行 JVM 测试并构建三个 ABI 的主应用 APK、示例 APK、SDK AAR 与 SHA-256 清单；三个 ABI 分别作为独立的 Actions artifact 上传。
+
+推送 `v*` 标签（如 `v0.1.1`）时，构建成功后会**自动创建或更新对应的 GitHub Release**，上传各 ABI APK、示例 APK、SDK AAR 与 `SHA256SUMS.txt`；带 `-` 的标签（如 `v0.2.0-beta.1`）会自动标记为预发布。发布新版本时只需同步更新 `app/build.gradle.kts` 中的 `versionCode` / `versionName` 并推送对应 tag。
 
 如需让 CI 生成已签名 APK，请配置 `MEMORY_RELEASE_STORE_BASE64`（JKS 文件的 Base64）、`MEMORY_RELEASE_STORE_PASSWORD`、`MEMORY_RELEASE_KEY_ALIAS` 和 `MEMORY_RELEASE_KEY_PASSWORD` 四个仓库 Secrets。未配置时 CI 仍会成功构建，但产物文件名带 `-unsigned`。
 
